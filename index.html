@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Batalla Naval P2P</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&family=Saira+Stencil+One&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <link rel="manifest" href="manifest.json" />
+    <link rel="icon" href="icons/pwa-icon-144.png" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icons/pwa-icon-192.png" />
+    <link rel="mask-icon" href="icons/pwa-icon-192.png" color="#c9a24a" />
+    <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="css/lobby.css" />
+    <link rel="stylesheet" href="css/mobile.css" />
+    <!-- Three.js (solo CDN, sin bundlers): mapa de módulos -->
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+      }
+    </script>
+    <!-- Motor 3D: solo dibuja. Si falla (sin WebGL / sin red) se usa el 2D -->
+    <script
+      type="module"
+      src="js/scene3d.js"
+      onerror="document.documentElement.classList.remove('mode3d');document.documentElement.classList.add('no3d')"
+    ></script>
+    <!-- PeerJS (CDN oficial en unpkg) -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <canvas id="confetti" aria-hidden="true"></canvas>
+    <!-- Ventana de resultado: aparece al terminar la partida -->
+    <div id="resultOverlay" class="ov" aria-hidden="true">
+      <div
+        class="card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="resTitle"
+      >
+        <h2 id="resTitle"></h2>
+        <p id="resSub"></p>
+        <div id="resStats" class="stats"></div>
+        <div class="row end">
+          <button
+            id="btnResClose"
+            data-title="Haz clic aquí para ver los tableros"
+            class="alt"
+            type="button"
+          >
+            Ver tableros</button
+          ><button
+            id="btnResAgain"
+            data-title="Haz clic aquí para jugar de nuevo"
+            type="button"
+          >
+            Jugar de nuevo
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- Ventana de reglas -->
+    <div id="rulesOverlay" class="ov" aria-hidden="true">
+      <div
+        class="card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rulesTitle"
+      >
+        <h2 id="rulesTitle">Reglas y cómo se juega</h2>
+
+        <h3>Objetivo</h3>
+        <p>Hundir toda la flota del rival antes de que él hunda la tuya.</p>
+
+        <h3>Flota (cada jugador)</h3>
+        <ul>
+          <li>Portaviones: 5 casillas</li>
+          <li>Buque: 4</li>
+          <li>Crucero: 3</li>
+          <li>Submarino: 3</li>
+          <li>Destructor: 2</li>
+        </ul>
+
+        <h3>Modos de juego</h3>
+        <ul>
+          <li>
+            <b>Jugar vs Bot:</b> practica solo. Elige tu nombre, tu avatar y la
+            dificultad: <b>Fácil</b> (dispara casi al azar), <b>Medio</b> (caza en
+            tablero de ajedrez y persigue el barco herido) o <b>Difícil</b>
+            (calcula dónde es más probable que haya barcos).
+          </li>
+          <li>
+            <b>Sala de batalla:</b> el <b>administrador</b> crea la sala y comparte
+            su código (ej. <b>SA-482910</b>). Los jugadores entran con ese código,
+            escriben su <b>nombre</b>, eligen su <b>avatar</b> y su <b>equipo</b>
+            (Equipo 1 o Equipo 2).
+          </li>
+          <li>
+            <b>Partida rápida:</b> el modo clásico entre dos jugadores. Uno pulsa
+            <b>Generar mi ID</b> y comparte el código (ej. <b>MA-482910</b>); el
+            otro lo escribe y pulsa <b>Conectar</b>.
+          </li>
+        </ul>
+
+        <h3>La sala de batalla</h3>
+        <ol>
+          <li>
+            El administrador ve a todos los jugadores agrupados por equipo. Si
+            alguien se equivocó de equipo, el administrador lo pasa al otro
+            equipo con el botón <b>⇄</b>. Los jugadores no pueden cambiar de
+            equipo por su cuenta una vez elegido.
+          </li>
+          <li>
+            El administrador <b>empareja</b> a un jugador del Equipo 1 con uno
+            del Equipo 2 (eligiéndolos y pulsando <b>Emparejar</b>) o usa
+            <b>Emparejar automático</b>. Solo se enfrentan jugadores de equipos
+            distintos.
+          </li>
+          <li>
+            Al ser emparejados, cada jugador pasa solo a su partida. Mientras
+            tanto el administrador puede <b>ver todas las partidas en tiempo
+            real</b>: las dos flotas, los impactos, de quién es el turno y cuántos
+            barcos se han hundido. También puede <b>finalizar</b> una partida.
+          </li>
+          <li>
+            Cada victoria suma <b>1 punto</b> al equipo del ganador. El marcador
+            se ve en la consola del administrador y en la sala de espera.
+          </li>
+          <li>
+            Al terminar, pulsa <b>Volver a la sala</b> para esperar un nuevo
+            emparejamiento.
+          </li>
+        </ol>
+
+        <h3>Cómo se juega una partida</h3>
+        <ol>
+          <li>
+            Coloca tus barcos: elige uno, haz clic en tu tablero y rota con
+            <b>R</b> (o el botón). También puedes usar <b>Aleatorio</b>. Los
+            barcos no pueden superponerse ni salirse.
+          </li>
+          <li>
+            Pulsa <b>Estoy listo</b>. Contra el Bot y en la sala de batalla la
+            batalla <b>empieza sola</b> cuando ambos están listos. En la partida
+            rápida, el anfitrión pulsa <b>Iniciar batalla</b>.
+          </li>
+          <li>
+            Tras la cuenta regresiva se juega por turnos: en tu turno elige una
+            casilla de las <b>Aguas enemigas</b>. Los turnos se alternan después
+            de cada disparo.
+          </li>
+          <li>
+            Fuego y humo = impacto; salpicadura = agua. Cuando todas las casillas
+            de un barco son impactadas, el barco se hunde.
+          </li>
+          <li>Gana quien hunda primero toda la flota rival.</li>
+        </ol>
+
+        <h3>Si se cae la conexión</h3>
+        <p>
+          La partida se guarda y se reconecta sola. Si recargas la página
+          (F5) vuelves a tu partida y a tu sala.
+        </p>
+
+        <h3>Mundo 3D y cámara</h3>
+        <ul>
+          <li>Arrastra para rotar, usa la rueda (o pellizca) para acercar o alejar.</li>
+          <li>Clic derecho (o dos dedos) para desplazar la vista.</li>
+          <li>
+            Botones <b>Mi flota</b>, <b>Ambos</b> y <b>Enemigo</b> para mover la
+            cámara; <b>Auto</b> la lleva sola según el turno.
+          </li>
+        </ul>
+
+        <h3>Consejos</h3>
+        <ul>
+          <li>
+            Tras un impacto, prueba las casillas vecinas para encontrar la
+            dirección del barco.
+          </li>
+          <li>Dispara en patrón de tablero de ajedrez para cubrir más agua.</li>
+        </ul>
+        <div class="row end">
+          <button
+            id="btnRulesClose"
+            data-title="Haz clic aquí cuando entiendas las reglas"
+            type="button"
+          >
+            Entendido
+          </button>
+        </div>
+      </div>
+    </div>
+    <script>
+      /* Tema inicial (antes de pintar para evitar parpadeo): guardado o el del sistema */
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem("bn_theme") ||
+          (matchMedia("(prefers-color-scheme: light)").matches
+            ? "light"
+            : "dark");
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <canvas id="scene3d" aria-label="Mapa 3D de la batalla"></canvas>
+    <div id="loading3d" aria-hidden="true">Preparando el océano…</div>
+    <header>
+      <h1>Batalla Naval</h1>
+      <div class="hr">
+        <button
+          id="btnMenu"
+          class="alt tog"
+          data-title="Haz clic aquí para volver al menú"
+          type="button"
+        >
+          Menú
+        </button>
+        <button
+          id="btnRules"
+          class="alt tog"
+          data-title="Haz clic aquí para ver las reglas"
+          type="button"
+        >
+          Reglas
+        </button>
+        <button
+          id="btnTheme"
+          class="alt tog"
+          data-title="Haz clic aquí para cambiar el modo"
+          type="button"
+        >
+          Modo claro
+        </button>
+        <button
+          id="btnMusic"
+          class="alt tog"
+          data-title="Haz clic aquí para activar/desactivar la música"
+          aria-pressed="true"
+        >
+          Música
+        </button>
+        <button
+          id="btnSfx"
+          class="alt tog"
+          data-title="Haz clic aquí para activar o desactivar los efectos"
+          aria-pressed="true"
+        >
+          Efectos
+        </button>
+        <input id="vol" type="range" min="0" max="100" aria-label="Volumen" />
+        <span id="status" class="pill"
+          ><i></i><span id="statusTxt">Desconectado</span></span
+        >
+      </div>
+    </header>
+
+    <main>
+      <!-- Panel de conexión -->
+      <section class="panel conn" id="connPanel">
+        <div>
+          <h2>Crear partida</h2>
+          <div class="row" style="margin-top: 10px">
+            <button
+              id="btnCreate"
+              data-title="Haz clic aquí para generar tu ID"
+            >
+              Generar mi ID
+            </button>
+            <div id="myId">—</div>
+            <button
+              id="btnCopy"
+              data-title="Haz clic aquí para copiar tu ID"
+              class="alt"
+              disabled
+            >
+              Copiar
+            </button>
+          </div>
+          <p class="small">
+            Comparte este ID con tu rival (Jugador 1 / anfitrión).
+          </p>
+        </div>
+        <div>
+          <h2>Unirse a una partida</h2>
+          <div class="row">
+            <input
+              id="peerInput"
+              placeholder="MA-123456"
+              autocapitalize="characters"
+              autocomplete="off"
+              aria-label="ID del anfitrión"
+            /><button
+              id="btnJoin"
+              data-title="Haz clic aquí para conectarte a la partida"
+            >
+              Conectar
+            </button>
+          </div>
+          <p class="small" id="connMsg">Jugador 2: pega el ID y conecta.</p>
+        </div>
+      </section>
+
+      <div id="banner">Conecta con tu rival para empezar</div>
+      <div id="vsBar" hidden></div>
+
+      <!-- Controles de cámara del mundo 3D -->
+      <div id="camBar" role="group" aria-label="Cámara">
+        <button class="alt tog" data-cam="own" data-title="Ver mi flota" type="button">Mi flota</button>
+        <button class="alt tog" data-cam="both" data-title="Ver ambos tableros" type="button">Ambos</button>
+        <button class="alt tog" data-cam="enemy" data-title="Ver aguas enemigas" type="button">Enemigo</button>
+        <button class="alt tog" data-cam="auto" data-title="Cámara automática según el turno" aria-pressed="true" type="button">Auto</button>
+      </div>
+
+      <div class="boards">
+        <!-- Tablero propio -->
+        <section>
+          <h2>Tu flota</h2>
+          <div class="board" id="ownBoard"></div>
+          <div class="fleet" id="fleet"></div>
+          <div class="row">
+            <button
+              id="btnRandom"
+              data-title="Haz clic aquí para crear aleatoriamente las posiciones"
+              class="alt"
+            >
+              Aleatorio
+            </button>
+            <button
+              id="btnRotate"
+              data-title="Haz clic aquí para rotar un barco"
+              class="alt"
+            >
+              Rotar (R)
+            </button>
+            <button
+              id="btnClear"
+              data-title="Haz clic aquí para limpiar el tablero"
+              class="alt"
+            >
+              Limpiar
+            </button>
+          </div>
+          <p class="small" id="hint">
+            Elige un barco, pasa el cursor sobre tu tablero y haz clic para
+            colocarlo. Toca un barco ya colocado en la lista para moverlo.
+          </p>
+          <div class="row" style="margin-top: 12px">
+            <button
+              id="btnReady"
+              data-title="Haz clic aquí cuando estes listo para la acción"
+            >
+              Estoy listo
+            </button>
+            <button
+              id="btnStart"
+              data-title="Haz clic aquí para iniciar la batalla"
+              hidden
+            >
+              Iniciar batalla
+            </button>
+            <button
+              id="btnRestart"
+              data-title="Haz clic aquí para jugar de nuevo"
+              hidden
+            >
+              Jugar de nuevo
+            </button>
+          </div>
+        </section>
+
+        <!-- Tablero de ataque -->
+        <section>
+          <h2>Aguas enemigas</h2>
+          <div class="board attack" id="atkBoard"></div>
+          <div class="fleet" id="enemyFleet"></div>
+          <p class="small" id="oppState">El rival aún no está conectado.</p>
+        </section>
+      </div>
+      <details class="panel">
+        <summary><span class="only2d">Personalizar barcos y música</span><span class="only3d">Música</span></summary>
+        <p class="small only2d">
+          Sube una imagen por barco (mejor PNG/WebP con fondo transparente,
+          vista desde arriba, proa hacia la derecha). Se guardan en este
+          navegador.
+        </p>
+        <div class="cust only2d" id="shipCustom"></div>
+        <div class="row">
+          <label class="btn alt"
+            >Música propia (mp3, ogg…)<input
+              type="file"
+              accept="audio/*"
+              id="musicFile"
+              class="vh"
+          /></label>
+          <button id="btnMusicReset" class="alt">Música original</button>
+        </div>
+      </details>
+    </main>
+    <footer>Desarrollado por <b>Marbin Alarcón</b></footer>
+
+    <div id="countdownOverlay" aria-hidden="true">
+      <div id="countdownCard" role="status" aria-live="assertive">
+        <div id="radar" aria-hidden="true"></div>
+        <div id="countdownTitle">BATALLA INMINENTE</div>
+        <div id="countdownNumber">5</div>
+        <p id="countdownText">Prepárate…</p>
+      </div>
+    </div>
+    <div id="restartOverlay" aria-hidden="true">
+      <div
+        id="restartCard"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="restartTitle"
+      >
+        <h2 id="restartTitle">¿Jugar de nuevo?</h2>
+        <p id="restartText">
+          La partida actual se reiniciará para los dos jugadores y se perderá el
+          progreso. ¿Estás seguro?
+        </p>
+        <div id="restartActions">
+          <button
+            id="btnCancelRestart"
+            data-title="Haz clic aquí para cancelar el reinicio"
+            class="alt"
+            type="button"
+          >
+            Cancelar</button
+          ><button
+            id="btnConfirmRestart"
+            data-title="Haz clic aquí para confirmar el reinicio"
+            type="button"
+          >
+            Sí, reiniciar
+          </button>
+        </div>
+      </div>
+    </div>
+    <script src="js/app.js" defer></script>
+    <script src="js/bot.js" defer></script>
+    <script src="js/lobby.js" defer></script>
+    <script src="js/mobile.js" defer></script>
+    <script>
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("./sw.js").catch(console.error);
+        });
+      }
+    </script>
+  </body>
+</html>

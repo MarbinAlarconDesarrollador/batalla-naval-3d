@@ -1,0 +1,343 @@
+/* =====================================================================
+   MÓVIL: interfaz compacta para celulares (vertical y horizontal)
+   Se carga al final para ajustar lo anterior.
+   ===================================================================== */
+
+html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+}
+
+body {
+    overscroll-behavior: none;
+}
+
+#btnHdr,
+#dockToggle {
+    display: none;
+}
+
+@media (max-width: 700px), (max-height: 520px) {
+    /* ---- cabecera: una línea + menú desplegable ---- */
+    header {
+        position: relative;
+        flex-wrap: nowrap;
+        gap: 8px;
+        padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px
+            max(12px, env(safe-area-inset-left));
+        border-bottom-width: 2px;
+    }
+
+    header h1 {
+        font-size: clamp(1.15rem, 5.4vw, 1.6rem);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+    }
+
+    #btnHdr {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        min-width: 44px;
+        min-height: 40px;
+        padding: 0 12px;
+        font-size: 1.3rem;
+        line-height: 1;
+    }
+
+    header .hr {
+        display: none;
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        z-index: 9400;
+        width: auto;
+        padding: 10px 12px 12px;
+        gap: 8px;
+        grid-template-columns: 1fr 1fr;
+        background: var(--glass);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-bottom: 3px solid var(--brass);
+        box-shadow: 0 14px 28px #0008;
+    }
+
+    header.open .hr {
+        display: grid;
+    }
+
+    header .hr > * {
+        width: auto;
+        min-width: 0;
+        min-height: 42px;
+    }
+
+    header .hr input[type="range"] {
+        grid-column: 1 / -1;
+        width: 100%;
+        flex: none;
+    }
+
+    header .hr .pill {
+        grid-column: 1 / -1;
+        width: auto;
+        justify-content: center;
+    }
+
+    .hdrcredit {
+        grid-column: 1 / -1;
+        text-align: center;
+        font-size: 0.78rem;
+        opacity: 0.75;
+    }
+
+    /* ---- modo 3D: zonas de interfaz mínimas ---- */
+    .mode3d main {
+        padding: 6px max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
+        gap: 6px;
+    }
+
+    .mode3d #banner {
+        font-size: 0.86rem;
+        line-height: 1.25;
+        padding: 6px 10px;
+        width: 100%;
+    }
+
+    .mode3d #vsBar {
+        gap: 6px;
+        font-size: 0.78rem;
+        width: 100%;
+        justify-content: center;
+    }
+
+    .mode3d #vsBar .vs-p {
+        padding: 3px 8px;
+        min-width: 0;
+    }
+
+    .mode3d #vsBar .vs-p small {
+        display: none;
+    }
+
+    .mode3d #camBar {
+        position: static;
+        transform: none;
+        flex-direction: row;
+        gap: 4px;
+        padding: 3px;
+        align-self: center;
+    }
+
+    .mode3d #camBar .tog {
+        padding: 6px 10px;
+        min-height: 36px;
+        font-size: 0.82rem;
+    }
+
+    .mode3d details.panel,
+    .mode3d footer {
+        display: none;
+    }
+
+    /* ---- panel inferior (flota / aguas enemigas) ---- */
+    .mode3d .boards {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        top: auto;
+        width: auto;
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        max-height: 42vh;
+        max-height: 42dvh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        padding: 10px max(12px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom))
+            max(12px, env(safe-area-inset-left));
+        background: var(--glass);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-top: 3px solid var(--brass);
+        z-index: 12;
+        pointer-events: auto;
+    }
+
+    .mode3d .boards.min {
+        display: none;
+    }
+
+    .mode3d .boards > section,
+    .mode3d .boards > section:first-child,
+    .mode3d .boards > section:last-child {
+        position: static;
+        width: auto;
+        left: auto;
+        right: auto;
+        top: auto;
+        bottom: auto;
+        padding: 0;
+        background: none;
+        border: 0;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
+    .mode3d .boards > section + section {
+        padding-top: 8px;
+        border-top: 1px solid var(--edge);
+    }
+
+    .mode3d .boards > section h2 {
+        font-size: 1rem;
+    }
+
+    .mode3d .boards > section p.small {
+        display: block;
+        font-size: 0.78rem;
+        margin: 6px 0 0;
+    }
+
+    .mode3d .boards > section .row button,
+    .mode3d .boards > section .fleet button {
+        min-height: 40px;
+    }
+
+    .mode3d #dockToggle {
+        display: inline-flex;
+        position: fixed;
+        right: max(10px, env(safe-area-inset-right));
+        bottom: calc(var(--dockH, 0px) + 6px);
+        z-index: 13;
+        min-height: 36px;
+        padding: 4px 12px;
+        font-size: 0.82rem;
+        pointer-events: auto;
+        background: var(--glass);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+    }
+
+    /* pantallas de menú, sala y administrador */
+    .lscreen {
+        padding-left: max(10px, env(safe-area-inset-left));
+        padding-right: max(10px, env(safe-area-inset-right));
+        padding-bottom: max(10px, env(safe-area-inset-bottom));
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .lscreen .lcard {
+        max-width: 100%;
+    }
+
+    .lscreen button,
+    .lscreen input {
+        min-height: 44px;
+    }
+
+    .lscreen input,
+    .lscreen select,
+    #vol {
+        font-size: 16px; /* evita el zoom automático de iOS */
+    }
+
+    #resultOverlay .card,
+    #countdownCard {
+        max-width: calc(100vw - 24px);
+    }
+}
+
+/* ---- móvil horizontal: panel lateral ---- */
+@media (max-height: 520px) and (orientation: landscape) {
+    header h1 {
+        font-size: 1.1rem;
+    }
+
+    header {
+        padding-top: max(4px, env(safe-area-inset-top));
+        padding-bottom: 4px;
+    }
+
+    #btnHdr {
+        min-height: 34px;
+    }
+
+    .mode3d .boards {
+        left: auto;
+        right: 0;
+        top: var(--hdrH, 46px);
+        bottom: 0;
+        width: min(300px, 38vw);
+        max-height: none;
+        border-top: 0;
+        border-left: 3px solid var(--brass);
+        padding-bottom: 10px;
+    }
+
+    .mode3d #dockToggle {
+        bottom: 8px;
+        right: calc(min(300px, 38vw) + 8px);
+    }
+
+    .mode3d #banner,
+    .mode3d #vsBar {
+        max-width: calc(100% - min(300px, 38vw));
+    }
+
+    .mode3d #camBar {
+        align-self: flex-start;
+    }
+}
+
+/* nada puede ensanchar la página en el celular */
+.mode3d,
+.mode3d body {
+    max-width: 100%;
+    overflow-x: hidden;
+}
+
+@media (max-width: 700px), (max-height: 520px) {
+    .mode3d .boards {
+        overflow-x: hidden;
+        box-sizing: border-box;
+    }
+
+    .mode3d .boards .row {
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .mode3d .boards .row > button,
+    .mode3d .boards .row > .btn {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .mode3d .boards > section {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .mode3d #btnReady {
+        position: sticky;
+        bottom: 0;
+        width: 100%;
+    }
+}
+
+/* en pantallas táctiles no hay "hover": se ocultan los globos de ayuda */
+@media (hover: none) {
+    button[data-title]::after,
+    button[data-title]::before {
+        display: none !important;
+    }
+}
