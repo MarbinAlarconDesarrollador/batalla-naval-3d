@@ -4,25 +4,6 @@
    Este archivo SOLO dibuja. No conoce turnos, reglas ni red.
    Recibe una "vista" del juego (ver Scene3D.update) y devuelve eventos
    de puntero (hover / click) mediante Scene3D.setHandlers.
-
-   API pública (window.Scene3D):
-     ready                      -> true cuando el motor está iniciado
-     update(view)               -> sincroniza la escena con el estado
-     setHandlers({hover,click}) -> callbacks (boardId, x, y)
-     setTheme('light'|'dark')   -> atmósfera día / atardecer
-     focus('own'|'enemy'|'both')-> mueve la cámara
-     setAutoCam(bool)
-     setPaused(bool)            -> pausa/reanuda el dibujado
-
-   view = {
-     gameId, phase, placing, canFire,
-     own:      [{idx,name,size,cells:[[x,y]],hits,dead}],
-     incoming: 10x10 (null|'miss'|'hit'),
-     attack:   10x10 (null|'miss'|'hit'|'sunk'),
-     sunkEnemy:[{name,cells}],
-     preview:  {cells:[[x,y]], ok} | null,
-     myTurn
-   }
    ===================================================================== */
 
 import * as THREE from "three";
@@ -36,7 +17,7 @@ const N = 10;
 const CELL = 2;
 const HALF = (N * CELL) / 2;
 const MARGIN = 2.4;
-const FLIGHT = 1.0; // segundos de vuelo del proyectil
+const FLIGHT = 1.0;
 
 const BOARD_DEF = {
   own: { x: -16, z: 0, accent: "#62d6ff", title: "TU FLOTA" },
@@ -86,8 +67,7 @@ const cellWorld = (B, x, y) => ({
 });
 
 /* =====================================================================
-   OLAS (misma fórmula en JS y en GLSL para que los barcos floten
-   exactamente sobre la superficie que se ve)
+   OLAS (misma fórmula en JS y en GLSL)
    ===================================================================== */
 
 const WAVES = [
@@ -206,7 +186,6 @@ vec3 skyReflect(vec3 d, float t){
   return addClouds(skyBase(d), d, t, uLow > 0.5 ? 2 : 3, 0.42);
 }`;
 
-/* Uniformes compartidos entre cielo y océano */
 const U = {
   uTime: { value: 0 },
   uSkyTop: { value: new THREE.Color() },
@@ -223,7 +202,7 @@ const U = {
 };
 
 /* =====================================================================
-   ATMÓSFERA: día (tema claro) <-> atardecer (tema oscuro)
+   ATMÓSFERA
    ===================================================================== */
 
 const ATMO = {
@@ -264,11 +243,10 @@ const ATMO = {
     exposure: 1.0,
   },
 };
-const SUN_AZIMUTH = (-52 * Math.PI) / 180; // sol a la izquierda-atrás de la cámara
+const SUN_AZIMUTH = (-52 * Math.PI) / 180;
 
 /* =====================================================================
-   SISTEMA DE PARTÍCULAS (Points + ShaderMaterial, una sola draw call
-   por grupo)
+   PARTÍCULAS
    ===================================================================== */
 
 class Particles {
@@ -373,7 +351,6 @@ class Particles {
       pos[k3 + 2] += vel[k3 + 2] * dt;
       size[k] = s0[k] + (s1[k] - s0[k]) * t;
       for (let j = 0; j < 4; j++) col[k4 + j] = c0[k4 + j] + (c1[k4 + j] - c0[k4 + j]) * t;
-      // aparición suave
       if (t < 0.06) col[k4 + 3] *= t / 0.06;
     }
     this.aPos.needsUpdate = true;
@@ -396,8 +373,9 @@ const ripples = [];
 const timers = [];
 const projectiles = [];
 const emitters = [];
-const floaters = []; // objetos que flotan (boyas, marcadores)
-const spinners = []; // radares
+const floaters = [];
+const ambientVessels = [];
+const islandObstacles = [];
 const clouds = [];
 const boardsState = {};
 const S = {
@@ -426,14 +404,14 @@ let slowFrames = 0;
 let pixelRatio = 1;
 let started = false;
 
-const T = {}; // texturas compartidas
-const GEO = {}; // geometrías compartidas
+const T = {};
+const GEO = {};
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const PLANE_Y = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.3);
 
 /* =====================================================================
-   TEXTURAS PROCEDURALES (canvas)
+   TEXTURAS PROCEDURALES
    ===================================================================== */
 
 function canvasTex(w, h, draw, srgb = true) {
@@ -467,7 +445,6 @@ function makeTextures() {
       puffs.push({ x: u * w, y: h * 0.7 - arch * h * 0.3 * rng(), r });
     }
     puffs.sort((a, b) => b.y - a.y);
-    // capa de sombra (base gris azulada)
     for (const p of puffs) {
       const gr = g.createRadialGradient(p.x, p.y + p.r * 0.25, 0, p.x, p.y + p.r * 0.25, p.r * 1.2);
       gr.addColorStop(0, "rgba(168,182,206,0.9)");
@@ -476,7 +453,6 @@ function makeTextures() {
       g.fillStyle = gr;
       g.fillRect(0, 0, w, h);
     }
-    // capa iluminada (arriba, hacia el sol)
     for (const p of puffs) {
       const cx = p.x - p.r * 0.1;
       const cy = p.y - p.r * 0.32;
@@ -487,7 +463,6 @@ function makeTextures() {
       g.fillStyle = gr;
       g.fillRect(0, 0, w, h);
     }
-    // base plana que se desvanece
     g.globalCompositeOperation = "destination-in";
     const fade = g.createLinearGradient(0, 0, 0, h);
     fade.addColorStop(0, "rgba(0,0,0,1)");
@@ -590,7 +565,7 @@ function makeTextures() {
 }
 
 /* =====================================================================
-   OCÉANO (disco polar con malla densa cerca y rala lejos)
+   OCÉANO
    ===================================================================== */
 
 function makeOceanGeometry() {
@@ -662,16 +637,13 @@ function makeOcean() {
         float dist = length(cameraPosition - vWorld);
         vec2 g = waveG(q, uTime);
 
-        // ejes del viento
         vec2 wA = uWind;
         vec2 wB = vec2(-uWind.y, uWind.x);
         vec2 wq = vec2(dot(q, wA), dot(q, wB));
 
-        // rachas de brisa: manchas que viajan con el viento
         float gust = fbmN(q * 0.016 - uWind * uTime * 1.7, 3);
         gust = smoothstep(0.30, 0.66, gust);
 
-        // rizado fino (capilares) alargado en el eje del viento
         vec2 rp = vec2(wq.x * 0.9 - uTime * 1.9, wq.y * 2.3);
         float e = 0.045;
         float rA = ripple(rp + vec2(e, 0.0)) - ripple(rp - vec2(e, 0.0));
@@ -695,7 +667,6 @@ function makeOcean() {
         R.y = abs(R.y);
         vec3 refl = skyReflect(R, uTime);
 
-        // color del cuerpo del agua: más claro en las crestas, turquesa a contraluz
         float crestK = clamp(0.35 + vH * 1.8, 0.0, 1.0);
         vec3 body = mix(uDeep, uShallow, crestK);
         body *= 1.0 - 0.18 * gust;
@@ -704,13 +675,11 @@ function makeOcean() {
 
         vec3 c = mix(body, refl, clamp(fres * 1.1, 0.0, 1.0));
 
-        // destello solar sobre el rizado
         vec3 H = normalize(uSunDir + V);
         float nh = max(dot(N, H), 0.0);
         float glint = pow(nh, 700.0) * 5.0 + pow(nh, 90.0) * 0.22;
         c += uSunColor * glint * (0.6 + 0.4 * gust);
 
-        // espuma: crestas rotas y estelas que el viento arrastra
         vec2 fp = vec2(wq.x * 0.30 - uTime * 0.55, wq.y * 0.85);
         float fn = fbmN(fp * 3.2, 3);
         float foam = smoothstep(0.80, 1.02, fn + vH * 1.9 + gust * 0.18 + (rA + rB) * 0.12);
@@ -721,7 +690,6 @@ function makeOcean() {
         foamCol = mix(foamCol, uSunColor, 0.18);
         c = mix(c, foamCol, foam * 0.7);
 
-        // sombras de las nubes que pasan sobre el mar
         {
           float sy = max(uSunDir.y, 0.28);
           vec2 cp = (q + uSunDir.xz / sy * 300.0) / 300.0 * 1.15 + uWind * uTime * 0.014;
@@ -791,8 +759,6 @@ function makeLights() {
   sunLight.target = sunTarget;
   scene.add(sunLight);
 
-  // Luces puntuales fijas para destellos de explosión (cantidad constante
-  // => no hay recompilación de shaders en mitad de la partida)
   for (let i = 0; i < 2; i++) {
     const l = new THREE.PointLight(0xffa850, 0, 24, 2);
     scene.add(l);
@@ -838,7 +804,6 @@ function makeClouds() {
   }
 }
 
-/* Brisa: salpicaduras y bruma que el viento arrastra sobre las olas */
 function makeSpray() {
   const n = S.lowPower ? 260 : 520;
   const pos = new Float32Array(n * 3);
@@ -925,7 +890,7 @@ function applyAtmosphere(m) {
 }
 
 /* =====================================================================
-   ISLAS, ROCAS, BOYAS Y FARO (decorado del mundo abierto)
+   ISLAS, FARO, BOYAS DE NAUFRAGIO Y EMBARCACIONES DEL MAR
    ===================================================================== */
 
 function hash1(n) {
@@ -944,9 +909,10 @@ function vnoise(x, y, z) {
     w
   );
 }
-const fbm = (x, y, z) => vnoise(x, y, z) * 0.6 + vnoise(x * 2.1, y * 2.1, z * 2.1) * 0.28 + vnoise(x * 4.3, y * 4.3, z * 4.3) * 0.12;
-
-/* ---- Terreno: mapa de alturas suave con playa, pasto y roca ---- */
+const fbm = (x, y, z) =>
+  vnoise(x, y, z) * 0.6 +
+  vnoise(x * 2.1, y * 2.1, z * 2.1) * 0.28 +
+  vnoise(x * 4.3, y * 4.3, z * 4.3) * 0.12;
 
 function islandHeight(seed, R, H, x, z) {
   const r = Math.hypot(x, z) / R;
@@ -966,8 +932,6 @@ function islandHeight(seed, R, H, x, z) {
     H * 0.05 * ridge2 * Math.min(1, base * 3)
   );
 }
-
-/* ---- Utilidades para fusionar piezas en una sola geometría ---- */
 
 const _mUp = new THREE.Vector3(0, 1, 0);
 
@@ -1022,7 +986,6 @@ function treeGeos() {
   const M = () => new THREE.Matrix4();
   const bark = new THREE.Color("#6f5237");
 
-  // palmera
   let parts = [];
   const top = new THREE.Vector3();
   {
@@ -1063,7 +1026,6 @@ function treeGeos() {
   }
   const palm = mergeParts(parts);
 
-  // árbol de copa redonda
   parts = [];
   {
     parts.push({
@@ -1093,7 +1055,6 @@ function treeGeos() {
   }
   const broad = mergeParts(parts);
 
-  // pino
   parts = [];
   {
     parts.push({ geo: new THREE.CylinderGeometry(0.12, 0.2, 1.2, 6, 1), color: bark, m: M().makeTranslation(0, 0.6, 0) });
@@ -1138,8 +1099,6 @@ function scatter(group, geo, mat, list) {
   im.frustumCulled = false;
   group.add(im);
 }
-
-/* ---- Agua baja y espuma de orilla (textura de profundidad + shader) ---- */
 
 function makeShore(seed, R, H, size) {
   const n = 160;
@@ -1261,7 +1220,6 @@ function makeIsland(seed, radius, height, withLighthouse) {
   const step = size / seg;
   const stride = seg + 1;
 
-  // malla
   const pos = new Float32Array(stride * stride * 3);
   const uv = new Float32Array(stride * stride * 2);
   for (let j = 0; j <= seg; j++) {
@@ -1289,7 +1247,6 @@ function makeIsland(seed, radius, height, withLighthouse) {
   geo.setIndex(idx);
   geo.computeVertexNormals();
 
-  // colores por altura y pendiente
   const colors = islandColors(seed, H, pos, geo.attributes.normal.array, stride * stride);
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
@@ -1300,7 +1257,6 @@ function makeIsland(seed, radius, height, withLighthouse) {
   mesh.receiveShadow = false;
   g.add(mesh);
 
-  // vegetación
   const rng = mulberry32(seed * 1000 + 5);
   const tg = treeGeos();
   const palms = [];
@@ -1347,7 +1303,6 @@ function makeIsland(seed, radius, height, withLighthouse) {
   scatter(g, tg.broad, tg.mat, broads);
   scatter(g, tg.pine, tg.mat, pines);
 
-  // peñascos en la costa
   const nRocks = Math.round(R * 0.3);
   for (let i = 0; i < nRocks; i++) {
     const a = rng() * Math.PI * 2;
@@ -1460,8 +1415,456 @@ function makeFoamHalo(w, h, opacity = 0.55) {
   return m;
 }
 
+/* =====================================================================
+   EMBARCACIONES VARIADAS DEL MAR (botes, lanchas, veleros, yates, barcos)
+   Proa orientada hacia +X en el espacio local de cada modelo.
+   ===================================================================== */
+
+function createBoatMesh(rng) {
+  const g = new THREE.Group();
+  const hullCol = rng() < 0.5 ? "#8b4a2b" : "#d9d2c5";
+  const seatCol = "#5c341e";
+  const hullMat = new THREE.MeshStandardMaterial({ color: hullCol, roughness: 0.78, flatShading: true });
+  const seatMat = new THREE.MeshStandardMaterial({ color: seatCol, roughness: 0.85, flatShading: true });
+  const motorMat = new THREE.MeshStandardMaterial({ color: "#2d343a", roughness: 0.45, metalness: 0.5 });
+
+  const hullGeo = new THREE.BoxGeometry(2.5, 0.45, 1.05, 3, 1, 2);
+  const pos = hullGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const u = (x + 1.25) / 2.5;
+    const bow = u > 0.55 ? Math.max(0.15, 1 - Math.pow((u - 0.55) / 0.45, 1.3)) : 0.75 + 0.25 * u;
+    pos.setXYZ(i, x, y + (u > 0.75 ? (u - 0.75) * 0.35 : 0), z * bow * (y < 0 ? 0.5 : 1));
+  }
+  hullGeo.computeVertexNormals();
+  const hull = new THREE.Mesh(hullGeo, hullMat);
+  hull.position.y = 0.14;
+  g.add(hull);
+
+  for (const sx of [-0.45, 0.35]) {
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.76), seatMat);
+    seat.position.set(sx, 0.34, 0);
+    g.add(seat);
+  }
+
+  const motor = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.28), motorMat);
+  motor.position.set(-1.32, 0.36, 0);
+  g.add(motor);
+
+  g.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return g;
+}
+
+function createSpeedboatMesh(rng) {
+  const g = new THREE.Group();
+  const bodyCol = rng() < 0.5 ? "#e63946" : "#f1faee";
+  const accentCol = rng() < 0.5 ? "#1d3557" : "#ffb703";
+  const hullMat = new THREE.MeshStandardMaterial({ color: bodyCol, roughness: 0.35, metalness: 0.25, flatShading: true });
+  const trimMat = new THREE.MeshStandardMaterial({ color: accentCol, roughness: 0.45, metalness: 0.2, flatShading: true });
+  const glassMat = new THREE.MeshStandardMaterial({ color: "#14212b", roughness: 0.1, metalness: 0.85, flatShading: true });
+  const darkMat = new THREE.MeshStandardMaterial({ color: "#22272b", roughness: 0.5, metalness: 0.6 });
+
+  const hullGeo = new THREE.BoxGeometry(3.5, 0.54, 1.25, 3, 1, 2);
+  const pos = hullGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const u = (x + 1.75) / 3.5;
+    const taper = u > 0.5 ? Math.max(0.08, 1 - Math.pow((u - 0.5) / 0.5, 1.45)) : 0.82 + 0.18 * (u / 0.5);
+    pos.setXYZ(i, x, y + (u > 0.68 ? (u - 0.68) * 0.48 : 0), z * taper * (y < 0 ? 0.4 : 1));
+  }
+  hullGeo.computeVertexNormals();
+  const hull = new THREE.Mesh(hullGeo, hullMat);
+  hull.position.y = 0.18;
+  g.add(hull);
+
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.09, 1.29), trimMat);
+  stripe.position.set(0.05, 0.32, 0);
+  g.add(stripe);
+
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.28, 0.82), glassMat);
+  windshield.position.set(0.32, 0.54, 0);
+  windshield.rotation.z = -0.35;
+  g.add(windshield);
+
+  const outboard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.36), darkMat);
+  outboard.position.set(-1.86, 0.42, 0);
+  g.add(outboard);
+
+  g.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return g;
+}
+
+function createSailboatMesh(rng) {
+  const group = new THREE.Group();
+  const hullColor = rng() < 0.5 ? "#f4efe6" : "#244c6b";
+  const trimColor = "#7a3b24";
+  const sailColor = rng() < 0.5 ? "#fbf7eb" : "#efe4c8";
+
+  const hullMat = new THREE.MeshStandardMaterial({ color: hullColor, roughness: 0.55, metalness: 0.1, flatShading: true });
+  const trimMat = new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.75, flatShading: true });
+  const sailMat = new THREE.MeshStandardMaterial({
+    color: sailColor,
+    roughness: 0.85,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+    flatShading: true,
+  });
+  const mastMat = new THREE.MeshStandardMaterial({ color: "#6d5036", roughness: 0.7, metalness: 0.15 });
+
+  const hullGeo = new THREE.BoxGeometry(4.6, 0.72, 1.35, 3, 1, 2);
+  const pos = hullGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const u = (x + 2.3) / 4.6;
+    const taper = u > 0.55 ? Math.max(0.06, 1 - Math.pow((u - 0.55) / 0.45, 1.35)) : 0.72 + 0.28 * Math.sin(u * Math.PI * 0.85);
+    const keelPinch = y < 0 ? 0.25 : 1.0;
+    pos.setXYZ(i, x, y + (u > 0.7 ? (u - 0.7) * 0.55 : 0), z * taper * keelPinch);
+  }
+  hullGeo.computeVertexNormals();
+  const hull = new THREE.Mesh(hullGeo, hullMat);
+  hull.position.y = 0.22;
+  group.add(hull);
+
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 0.95), trimMat);
+  deck.position.set(-0.2, 0.58, 0);
+  group.add(deck);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.36, 0.72), hullMat);
+  cabin.position.set(-0.15, 0.76, 0);
+  group.add(cabin);
+
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 5.2, 7), mastMat);
+  mast.position.set(0.25, 3.15, 0);
+  group.add(mast);
+
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.5, 6), mastMat);
+  boom.rotation.z = Math.PI / 2;
+  boom.position.set(-0.85, 1.25, 0);
+  group.add(boom);
+
+  const mainSailGeo = new THREE.BufferGeometry();
+  mainSailGeo.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(
+      [
+        0.22, 5.45, 0.04,
+        0.22, 1.35, 0.04,
+        -2.05, 1.35, 0.24,
+      ],
+      3
+    )
+  );
+  mainSailGeo.computeVertexNormals();
+  group.add(new THREE.Mesh(mainSailGeo, sailMat));
+
+  const jibSailGeo = new THREE.BufferGeometry();
+  jibSailGeo.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(
+      [
+        0.22, 4.95, -0.04,
+        0.22, 1.15, -0.04,
+        2.15, 0.85, -0.18,
+      ],
+      3
+    )
+  );
+  jibSailGeo.computeVertexNormals();
+  group.add(new THREE.Mesh(jibSailGeo, sailMat));
+
+  group.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return group;
+}
+
+function createYachtMesh(rng) {
+  const group = new THREE.Group();
+  const hullColor = rng() < 0.65 ? "#f5f7fa" : "#1d3557";
+  const deckColor = "#c8a97e";
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: "#0f1c26",
+    roughness: 0.12,
+    metalness: 0.85,
+    flatShading: true,
+  });
+  const hullMat = new THREE.MeshStandardMaterial({ color: hullColor, roughness: 0.35, metalness: 0.2, flatShading: true });
+  const deckMat = new THREE.MeshStandardMaterial({ color: deckColor, roughness: 0.75, metalness: 0.05, flatShading: true });
+  const accentMat = new THREE.MeshStandardMaterial({ color: "#d64535", roughness: 0.5, flatShading: true });
+
+  const hullGeo = new THREE.BoxGeometry(5.8, 0.82, 1.58, 4, 1, 2);
+  const pos = hullGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const u = (x + 2.9) / 5.8;
+    const bowFactor = u > 0.6 ? Math.max(0.12, 1 - Math.pow((u - 0.6) / 0.4, 1.5)) : 0.88 + 0.12 * Math.sin(u * Math.PI);
+    const sternFactor = u < 0.2 ? 0.88 + 0.12 * (u / 0.2) : 1.0;
+    const keel = y < 0 ? 0.55 : 1.0;
+    pos.setXYZ(i, x, y + (u > 0.75 ? (u - 0.75) * 0.45 : 0), z * bowFactor * sternFactor * keel);
+  }
+  hullGeo.computeVertexNormals();
+  const hull = new THREE.Mesh(hullGeo, hullMat);
+  hull.position.y = 0.25;
+  group.add(hull);
+
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.12, 1.62), accentMat);
+  stripe.position.set(-0.1, 0.45, 0);
+  group.add(stripe);
+
+  const mainDeck = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.1, 1.28), deckMat);
+  mainDeck.position.set(-0.2, 0.68, 0);
+  group.add(mainDeck);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.56, 1.12), hullMat);
+  cabin.position.set(-0.25, 0.98, 0);
+  group.add(cabin);
+
+  const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.22, 1.16), glassMat);
+  sideGlass.position.set(-0.15, 1.04, 0);
+  group.add(sideGlass);
+
+  const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.26, 0.96), glassMat);
+  frontGlass.position.set(1.01, 1.04, 0);
+  frontGlass.rotation.z = -0.18;
+  group.add(frontGlass);
+
+  const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.14, 0.92), hullMat);
+  upperDeck.position.set(-0.45, 1.32, 0);
+  group.add(upperDeck);
+
+  const arch = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.42, 0.68), hullMat);
+  arch.position.set(-0.75, 1.56, 0);
+  arch.rotation.z = -0.25;
+  group.add(arch);
+
+  group.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return group;
+}
+
+function createFishingBoatMesh(rng) {
+  const group = new THREE.Group();
+  const hullColor = rng() < 0.5 ? "#2b5b6c" : "#8d3b2b";
+  const cabinColor = "#f2efe9";
+  const deckColor = "#7a6652";
+  const darkMat = new THREE.MeshStandardMaterial({ color: "#262b30", roughness: 0.65, metalness: 0.35, flatShading: true });
+  const hullMat = new THREE.MeshStandardMaterial({ color: hullColor, roughness: 0.7, metalness: 0.15, flatShading: true });
+  const cabinMat = new THREE.MeshStandardMaterial({ color: cabinColor, roughness: 0.65, flatShading: true });
+  const deckMat = new THREE.MeshStandardMaterial({ color: deckColor, roughness: 0.85, flatShading: true });
+  const netMat = new THREE.MeshStandardMaterial({ color: "#3b6e52", roughness: 0.9, flatShading: true });
+
+  const hullGeo = new THREE.BoxGeometry(4.8, 0.95, 1.78, 3, 1, 2);
+  const pos = hullGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const u = (x + 2.4) / 4.8;
+    const bow = u > 0.62 ? Math.max(0.28, 1 - Math.pow((u - 0.62) / 0.38, 1.2)) : 0.95;
+    const keel = y < 0 ? 0.65 : 1.0;
+    pos.setXYZ(i, x, y + (u > 0.7 ? (u - 0.7) * 0.4 : 0), z * bow * keel);
+  }
+  hullGeo.computeVertexNormals();
+  const hull = new THREE.Mesh(hullGeo, hullMat);
+  hull.position.y = 0.25;
+  group.add(hull);
+
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.12, 1.54), deckMat);
+  deck.position.set(-0.1, 0.74, 0);
+  group.add(deck);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.82, 1.16), cabinMat);
+  cabin.position.set(0.55, 1.2, 0);
+  group.add(cabin);
+
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.1, 1.28), darkMat);
+  roof.position.set(0.55, 1.65, 0);
+  group.add(roof);
+
+  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.75, 8), darkMat);
+  funnel.position.set(-0.25, 1.15, 0.25);
+  group.add(funnel);
+
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.9, 6), darkMat);
+  mast.position.set(0.2, 2.55, 0);
+  group.add(mast);
+
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.5, 6), darkMat);
+  boom.position.set(-0.35, 2.75, 0);
+  boom.rotation.z = 1.15;
+  group.add(boom);
+
+  const net = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.5, 0.36, 9), netMat);
+  net.position.set(-1.15, 0.96, -0.22);
+  group.add(net);
+
+  const crateA = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.32, 0.45), cabinMat);
+  crateA.position.set(-1.25, 0.94, 0.38);
+  group.add(crateA);
+
+  const crateB = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.28, 0.42), cabinMat);
+  crateB.position.set(-0.72, 0.92, 0.42);
+  group.add(crateB);
+
+  group.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return group;
+}
+
+const SEA_CRAFT_KINDS = ["bote", "lancha", "velero", "yate", "barco"];
+
+function makeSeaCraft(rng, forcedKind = null) {
+  const kind = forcedKind || SEA_CRAFT_KINDS[Math.floor(rng() * SEA_CRAFT_KINDS.length)];
+  const wrapper = new THREE.Group();
+  let model;
+  if (kind === "bote") model = createBoatMesh(rng);
+  else if (kind === "lancha") model = createSpeedboatMesh(rng);
+  else if (kind === "velero") model = createSailboatMesh(rng);
+  else if (kind === "yate") model = createYachtMesh(rng);
+  else model = createFishingBoatMesh(rng);
+
+  wrapper.add(model);
+  return wrapper;
+}
+
+function isClearOfObstacles(x, z, clearance = 38) {
+  if (Math.abs(x) < 36 && Math.abs(z) < 22) return false;
+  for (const isl of islandObstacles) {
+    if (Math.hypot(x - isl.x, z - isl.z) < isl.r * 1.65 + clearance) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function makeAmbientVessels() {
+  const rng = mulberry32(707);
+  const specs = [
+    { type: "sailboat", mode: "orbit", cx: -115, cz: -165, radius: 22, speed: 0.09, scale: 1.15 },
+    { type: "sailboat", mode: "linear", x: 145, z: -210, dx: 1, dz: -0.25, range: 26, speed: 1.8, scale: 1.25 },
+    { type: "sailboat", mode: "orbit", cx: -245, cz: -75, radius: 26, speed: -0.075, scale: 1.35 },
+    { type: "sailboat", mode: "linear", x: 265, z: 135, dx: -0.6, dz: 0.8, range: 24, speed: 1.6, scale: 1.1 },
+    { type: "yacht", mode: "linear", x: 35, z: -380, dx: 1, dz: 0.15, range: 38, speed: 2.8, scale: 1.3 },
+    { type: "yacht", mode: "orbit", cx: 215, cz: 215, radius: 28, speed: 0.11, scale: 1.2 },
+    { type: "yacht", mode: "linear", x: -175, z: 255, dx: 0.85, dz: -0.5, range: 30, speed: 2.4, scale: 1.15 },
+    { type: "fishing", mode: "orbit", cx: 45, cz: -125, radius: 18, speed: 0.085, scale: 1.05 },
+    { type: "fishing", mode: "linear", x: -295, z: -275, dx: 0.5, dz: 0.86, range: 30, speed: 1.9, scale: 1.25 },
+    { type: "fishing", mode: "orbit", cx: 290, cz: -65, radius: 22, speed: -0.08, scale: 1.15 },
+    { type: "fishing", mode: "linear", x: 15, z: 265, dx: -1, dz: 0.2, range: 28, speed: 1.7, scale: 1.1 },
+  ];
+
+  for (const sp of specs) {
+    const model =
+      sp.type === "sailboat"
+        ? createSailboatMesh(rng)
+        : sp.type === "yacht"
+          ? createYachtMesh(rng)
+          : createFishingBoatMesh(rng);
+    model.scale.setScalar(sp.scale);
+
+    const root = new THREE.Group();
+    const body = new THREE.Group();
+    body.add(model);
+    root.add(body);
+
+    const halo = makeFoamHalo(6.2 * sp.scale, 3.6 * sp.scale, 0.36);
+    root.add(halo);
+    scene.add(root);
+
+    const initX = sp.mode === "orbit" ? sp.cx + sp.radius : sp.x;
+    const initZ = sp.mode === "orbit" ? sp.cz : sp.z;
+
+    if (!isClearOfObstacles(initX, initZ, 28) && sp.mode === "orbit") {
+      sp.radius = Math.max(12, sp.radius * 0.75);
+    }
+
+    const dirLen = Math.hypot(sp.dx || 1, sp.dz || 0) || 1;
+    ambientVessels.push({
+      root,
+      body,
+      halo,
+      mode: sp.mode,
+      cx: sp.cx || sp.x,
+      cz: sp.cz || sp.z,
+      radius: sp.radius || 20,
+      range: sp.range || 25,
+      dx: (sp.dx || 1) / dirLen,
+      dz: (sp.dz || 0) / dirLen,
+      speed: sp.speed,
+      phase: rng() * Math.PI * 2,
+      bobAmp: 0.08 + rng() * 0.05,
+      tiltAmp: 0.025 + rng() * 0.015,
+    });
+  }
+}
+
+function updateAmbientVessels(dt, t) {
+  for (const v of ambientVessels) {
+    let x, z, yaw;
+
+    if (v.mode === "orbit") {
+      const ang = v.phase + t * v.speed;
+      x = v.cx + Math.cos(ang) * v.radius;
+      z = v.cz + Math.sin(ang) * v.radius;
+      const tx = -Math.sin(ang) * Math.sign(v.speed || 1);
+      const tz = Math.cos(ang) * Math.sign(v.speed || 1);
+      yaw = -Math.atan2(tz, tx);
+    } else {
+      const s = Math.sin(t * (v.speed / Math.max(8, v.range)) + v.phase) * v.range;
+      const ds = Math.cos(t * (v.speed / Math.max(8, v.range)) + v.phase);
+      x = v.cx + v.dx * s;
+      z = v.cz + v.dz * s;
+      const sign = ds >= 0 ? 1 : -1;
+      yaw = -Math.atan2(v.dz * sign, v.dx * sign);
+    }
+
+    const h = waveH(x, z, t);
+    const hx = waveH(x + 1.2, z, t) - waveH(x - 1.2, z, t);
+    const hz = waveH(x, z + 1.2, t) - waveH(x, z - 1.2, t);
+
+    v.root.position.set(x, 0, z);
+    v.root.rotation.y = yaw;
+
+    v.body.position.y = h * 0.92 + Math.sin(t * 1.45 + v.phase) * v.bobAmp;
+    v.body.rotation.z = Math.atan2(hx, 2.4) * 0.7 + Math.sin(t * 1.15 + v.phase) * v.tiltAmp;
+    v.body.rotation.x = -Math.atan2(hz, 2.4) * 0.7 + Math.cos(t * 1.3 + v.phase) * v.tiltAmp;
+
+    v.halo.position.y = h + 0.05;
+  }
+}
+
 function makeWorldDecor() {
   const rng = mulberry32(99);
+  islandObstacles.length = 0;
 
   const islands = [
     { x: -170, z: -230, r: 30, h: 15, s: 1 },
@@ -1477,48 +1880,51 @@ function makeWorldDecor() {
     { x: 92, z: -212, r: 30, h: 15, s: 11 },
   ];
   for (const d of islands) {
+    islandObstacles.push({ x: d.x, z: d.z, r: d.r });
     const isl = makeIsland(d.s, d.r, d.h, !!d.lh);
     isl.position.set(d.x, 0, d.z);
     isl.rotation.y = rng() * 6;
     scene.add(isl);
   }
 
-  // rocas cerca de la zona de juego
+  makeAmbientVessels();
+
+  // Embarcaciones variadas flotando en el mar (botes, lanchas, veleros, yates y barcos)
   let placed = 0;
   while (placed < 16) {
     const a = rng() * Math.PI * 2;
-    const r = 46 + rng() * 70;
-    const x = Math.cos(a) * r;
-    const z = Math.sin(a) * r;
-    if (Math.abs(x) < 36 && Math.abs(z) < 20) continue;
-    const size = 1.2 + rng() * 3.2;
-    const rock = makeRock(rng, size);
-    rock.position.set(x, -size * 0.25, z);
-    rock.rotation.y = rng() * 6;
-    scene.add(rock);
-    const halo = makeFoamHalo(size * 4.6, size * 4.6, 0.55);
-    halo.position.set(x, 0.1, z);
-    scene.add(halo);
-    placed++;
-  }
-
-  // boyas flotantes
-  placed = 0;
-  while (placed < 14) {
-    const a = rng() * Math.PI * 2;
-    const r = 38 + rng() * 40;
+    const r = 40 + rng() * 44;
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
     if (Math.abs(x) < 34 && Math.abs(z) < 16) continue;
-    const b = makeBuoy(rng);
-    scene.add(b);
-    floaters.push({ obj: b, x, z, ph: rng() * 6, amp: 1, tilt: 1 });
+    const kind = SEA_CRAFT_KINDS[placed % SEA_CRAFT_KINDS.length];
+    const craft = makeSeaCraft(rng, kind);
+    const sc =
+      kind === "bote" ? 0.85 + rng() * 0.25 :
+      kind === "lancha" ? 0.9 + rng() * 0.3 :
+      0.8 + rng() * 0.35;
+    craft.scale.setScalar(sc);
+    scene.add(craft);
+    floaters.push({
+      obj: craft,
+      x,
+      z,
+      ph: rng() * 6.28,
+      amp: 0.95,
+      tilt: 0.75,
+      heading: rng() * Math.PI * 2,
+      driftSpeed: (rng() < 0.5 ? 1 : -1) * (0.04 + rng() * 0.04),
+      orbitR: r,
+      centerX: 0,
+      centerZ: 0,
+      angle0: a,
+    });
     placed++;
   }
 }
 
 /* =====================================================================
-   TABLEROS (rejilla táctica flotante, boyas, radar)
+   TABLEROS
    ===================================================================== */
 
 function drawGridTexture(B) {
@@ -1534,7 +1940,6 @@ function drawGridTexture(B) {
 
   g.fillStyle = acc + "14";
   g.fillRect(x0, x0, sz, sz);
-  // casillas alternas muy tenues (efecto tablero)
   g.fillStyle = acc + "0d";
   for (let y = 0; y < N; y++)
     for (let x = 0; x < N; x++)
@@ -1550,7 +1955,6 @@ function drawGridTexture(B) {
     g.moveTo(x0, p); g.lineTo(x0 + sz, p);
     g.stroke();
   }
-  // esquinas tipo mira
   g.strokeStyle = "#ffffff";
   g.lineWidth = 10;
   const l = 70;
@@ -1604,8 +2008,8 @@ function makeBoard(id) {
     group: new THREE.Group(),
     req: Array.from({ length: N }, () => Array(N).fill(null)),
     shown: Array.from({ length: N }, () => Array(N).fill(null)),
-    marks: new Map(), // "x,y" -> {objs:[], emitter}
-    shipAt: new Map(), // "x,y" -> ship
+    marks: new Map(),
+    shipAt: new Map(),
     lastLand: 0,
     previewMarkers: [],
     hoverMarker: null,
@@ -1631,14 +2035,12 @@ function makeBoard(id) {
   B.grid = grid;
   B.group.add(grid);
 
-  // receptor de sombras (sombras suaves de los barcos sobre el agua)
   const catcher = new THREE.Mesh(new THREE.PlaneGeometry(total, total), new THREE.ShadowMaterial({ opacity: 0.3 }));
   catcher.rotation.x = -Math.PI / 2;
   catcher.position.y = 0.09;
   catcher.receiveShadow = true;
   B.group.add(catcher);
 
-  // radar giratorio (solo se nota más en las aguas enemigas)
   const radar = new THREE.Mesh(
     new THREE.PlaneGeometry(N * CELL, N * CELL),
     new THREE.ShaderMaterial({
@@ -1666,26 +2068,38 @@ function makeBoard(id) {
   radar.renderOrder = 4;
   B.group.add(radar);
 
-  // rótulo flotante
   const label = makeLabelSprite(def.title, def.accent);
   label.position.set(0, 4.6, -HALF - 3.2);
   B.group.add(label);
 
-  // boyas marcadoras: esquinas y puntos medios
   const pts = [];
   for (const sx of [-1, 0, 1]) for (const sz of [-1, 0, 1]) if (sx || sz) pts.push([sx, sz]);
   const rng = mulberry32(id === "own" ? 5 : 6);
-  for (const [sx, sz] of pts) {
-    const b = makeBuoy(rng);
-    b.scale.setScalar(0.85);
-    const wx = def.x + sx * (HALF + 0.9);
-    const wz = def.z + sz * (HALF + 0.9);
-    scene.add(b);
-    floaters.push({ obj: b, x: wx, z: wz, ph: rng() * 6, amp: 1, tilt: 1 });
-    B.buoys.push(b);
+  for (let i = 0; i < pts.length; i++) {
+    const [sx, sz] = pts[i];
+    const craft = makeSeaCraft(rng, i % 2 === 0 ? "bote" : "lancha");
+    craft.scale.setScalar(0.55);
+    const wx = def.x + sx * (HALF + 1.2);
+    const wz = def.z + sz * (HALF + 1.2);
+    const heading = Math.atan2(wz - def.z, wx - def.x) + Math.PI / 2;
+    scene.add(craft);
+    floaters.push({
+      obj: craft,
+      x: wx,
+      z: wz,
+      ph: rng() * 6,
+      amp: 0.9,
+      tilt: 0.6,
+      heading,
+      driftSpeed: (rng() < 0.5 ? 1 : -1) * (0.06 + rng() * 0.04),
+      orbitR: Math.hypot(wx - def.x, wz - def.z),
+      centerX: def.x,
+      centerZ: def.z,
+      angle0: Math.atan2(wz - def.z, wx - def.x),
+    });
+    B.buoys.push(craft);
   }
 
-  // marcador de puntería / vista previa
   const mkMarker = () => {
     const m = new THREE.Mesh(
       new THREE.PlaneGeometry(CELL * 0.94, CELL * 0.94),
@@ -1719,7 +2133,7 @@ function placeMarker(B, m, x, y, colorHex, pulse = 1) {
 }
 
 /* =====================================================================
-   MODELOS PROCEDURALES DE BARCOS
+   MODELOS PROCEDURALES DE BARCOS DE BATALLA
    ===================================================================== */
 
 const matCache = {};
@@ -1778,7 +2192,6 @@ function stripGeo(prof, segs) {
   return g;
 }
 
-/* Casco "loft": estaciones de proa a popa con sheer y quilla */
 function addHull(g, L, B, H, D, m) {
   const n = 34;
   const bowStart = 0.74;
@@ -1809,7 +2222,6 @@ function addHull(g, L, B, H, D, m) {
   add(g, stripGeo(prof, [[0, 1], [5, 6]]), m.upper);
   add(g, stripGeo(prof, [[1, 2, 3, 4, 5]]), m.lower);
   add(g, stripGeo(prof, [[0, 6]]), m.deck);
-  // espejo de popa
   const st = prof[0];
   const pos = [];
   const idx = [];
@@ -1850,9 +2262,6 @@ function mast(g, m, x, y, h, withFlag = true) {
   add(g, box(0.02, 0.02, 0.34), m.metal, x, y + h * 0.72, 0);
   if (withFlag) {
     const f = add(g, new THREE.PlaneGeometry(0.34, 0.2), m.flag, x - 0.18, y + h - 0.1, 0);
-    f.rotation.y = Math.PI / 2;
-    f.rotation.y = 0;
-    f.rotation.x = 0;
     f.userData.flag = true;
   }
 }
@@ -1882,7 +2291,6 @@ function smallPlane(m) {
   return p;
 }
 
-/* Devuelve {group, L, B, deckY, spin[]} con proa hacia +x */
 function buildShip(name, size, team) {
   const m = mats(team);
   const L = size * CELL - 0.35;
@@ -1902,10 +2310,8 @@ function buildShip(name, size, team) {
       add(g, box(dL, 0.07, dW), m.dark, -L * 0.01, H + 0.04, 0);
       const dk = add(g, new THREE.PlaneGeometry(dL * 0.98, dW * 0.96), m.deckTex, -L * 0.01, H + 0.0805, 0);
       dk.rotation.x = -Math.PI / 2;
-      // sponsons
       add(g, box(dL * 0.5, 0.16, 0.2), m.metal, -L * 0.1, H - 0.02, -dW / 2 + 0.1);
       add(g, box(dL * 0.4, 0.16, 0.2), m.metal, L * 0.1, H - 0.02, dW / 2 - 0.1);
-      // isla
       const isl = new THREE.Group();
       isl.position.set(L * 0.1, H + 0.08, dW / 2 - 0.28);
       add(isl, box(1.1, 0.5, 0.4), m.sup, 0, 0.25, 0);
@@ -1916,7 +2322,6 @@ function buildShip(name, size, team) {
       radarDish(isl, m, -0.2, 1.6, 0, spin);
       mast(isl, m, 0.25, 1.0, 0.6, true);
       g.add(isl);
-      // elevadores y aviones
       add(g, box(0.9, 0.012, 0.65), m.dark, L * 0.26, H + 0.088, -0.15);
       add(g, box(0.9, 0.012, 0.65), m.dark, -L * 0.14, H + 0.088, 0.12);
       for (let i = 0; i < 4; i++) {
@@ -1941,7 +2346,7 @@ function buildShip(name, size, team) {
       radarDish(g, m, -0.1, H + 2.05, 0, spin);
       funnel(g, m, -L * 0.17, H, 0.15, 0.55);
       funnel(g, m, -L * 0.24, H, 0.13, 0.5);
-      add(g, box(0.5, 0.18, 0.16), m.metal, -L * 0.42, H + 0.1, 0.35); // grúa
+      add(g, box(0.5, 0.18, 0.16), m.metal, -L * 0.42, H + 0.1, 0.35);
       break;
     }
     case "Crucero": {
@@ -1961,10 +2366,6 @@ function buildShip(name, size, team) {
       B = 1.0; H = 0.1; D = 0.5; deckY = 0.62;
       const body = add(g, new THREE.CapsuleGeometry(0.46, L - 1.0, 8, 20), m.sub, 0, -0.1, 0);
       body.rotation.z = Math.PI / 2;
-      body.scale.set(1, 1, 1);
-      body.scale.x = 1;
-      // aplanar ligeramente en vertical
-      body.geometry.scale(1, 1, 1);
       add(g, box(1.3, 0.62, 0.42), m.sub, L * 0.1, 0.4, 0);
       add(g, box(0.5, 0.35, 0.4), m.sub, L * 0.1 + 0.5, 0.2, 0).rotation.z = -0.5;
       add(g, cyl(0.025, 0.025, 0.65, 6), m.metal, L * 0.1 - 0.15, 0.95, 0);
@@ -2004,7 +2405,7 @@ function buildShip(name, size, team) {
 }
 
 /* =====================================================================
-   EFECTOS: explosiones, salpicaduras, ondas, estelas, destellos
+   EFECTOS
    ===================================================================== */
 
 const C = {
@@ -2018,7 +2419,6 @@ const C = {
   foam0: col("#ffffff", 0.7), foam1: col("#dff3ff", 0),
   glow0: col("#ff8a2a", 0.30), glow1: col("#ff5a10", 0),
   bubble0: col("#e9f8ff", 0.7), bubble1: col("#bfe6f7", 0),
-  steam0: col("#e8e8e8", 0.6), steam1: col("#ffffff", 0),
 };
 
 function flash(x, y, z, power) {
@@ -2127,7 +2527,7 @@ function stepEmitter(e, dt) {
 }
 
 /* =====================================================================
-   PROYECTILES (caen del cielo con estela)
+   PROYECTILES
    ===================================================================== */
 
 function makeShell() {
@@ -2169,13 +2569,13 @@ function updateProjectiles(dt) {
       continue;
     }
     q.mesh.visible = true;
-    const e = t * t; // acelera al caer
+    const e = t * t;
     q.mesh.position.set(
       q.target.x + q.off.x * (1 - e),
       q.target.y + q.off.y * (1 - e),
       q.target.z + q.off.z * (1 - e)
     );
-    _v.copy(q.off).multiplyScalar(-1).normalize(); // dirección de movimiento
+    _v.copy(q.off).multiplyScalar(-1).normalize();
     q.mesh.quaternion.setFromUnitVectors(_v2.set(0, -1, 0), _v);
     const pp = q.mesh.position;
     P.norm.emit(pp.x + rr(0.05), pp.y + 0.3, pp.z + rr(0.05), rr(0.2), rr(0.2), rr(0.2), 0.9, 0.3, 1.1, C.trail0, C.trail1, 0, 0.5);
@@ -2184,7 +2584,7 @@ function updateProjectiles(dt) {
 }
 
 /* =====================================================================
-   NAVES EN ESCENA (propias y enemigas reveladas)
+   NAVES DE BATALLA EN ESCENA
    ===================================================================== */
 
 function shipYaw(cells, flip) {
@@ -2222,7 +2622,7 @@ function createShip(B, key, name, cells, team, opts = {}) {
     spin: built.spin, cx, cz, yaw,
     floatY: name === "Submarino" ? -0.1 : 0,
     phase: Math.random() * 6.28,
-    state: "float", // float | doomed | sinking | sunk
+    state: "float",
     sinkAt: 0, sinkT: 0, sinkSide: Math.random() < 0.5 ? 1 : -1,
     spawnT: opts.instant ? 1 : 0,
     revealAt: opts.revealAt || 0,
@@ -2246,7 +2646,6 @@ function removeShip(s) {
 }
 
 function localOf(s, wx, wz) {
-  // mundo -> local de la nave (inversa del yaw)
   const dx = wx - s.cx;
   const dz = wz - s.cz;
   const c = Math.cos(s.yaw);
@@ -2352,7 +2751,6 @@ function finishSink(s) {
   addWreckMarkers(s);
 }
 
-/* Mancha de aceite en cada casilla + boya roja de naufragio */
 function addWreckMarkers(s) {
   const B = s.B;
   for (const [x, y] of s.cells) {
@@ -2375,7 +2773,6 @@ function addWreckMarkers(s) {
     mk.objs.push(oil);
     B.marks.set(key, mk);
   }
-  // boya de naufragio en el centro
   const buoy = makeBuoy(mulberry32(s.cells.length * 31 + s.cx));
   buoy.scale.setScalar(0.8);
   scene.add(buoy);
@@ -2387,7 +2784,7 @@ function addWreckMarkers(s) {
 }
 
 /* =====================================================================
-   MARCAS PERSISTENTES SOBRE EL TABLERO (agua / impacto / hundido)
+   MARCAS PERSISTENTES SOBRE EL TABLERO
    ===================================================================== */
 
 function clearCell(B, key, keepOil = false) {
@@ -2437,7 +2834,6 @@ function applyCell(B, x, y, state) {
     if (B.id === "own" && ship) {
       addShipFire(ship, x, y);
     } else {
-      // impacto sobre aguas enemigas: restos ardiendo flotando
       clearCell(B, key);
       const deb = new THREE.Group();
       const wood = new THREE.MeshStandardMaterial({ color: "#2a2018", roughness: 1 });
@@ -2455,8 +2851,6 @@ function applyCell(B, x, y, state) {
       B.marks.set(key, { objs: [deb], emitter: e });
     }
   } else if (state === "sunk") {
-    // en aguas enemigas se apaga el fuego individual; el barco hundiéndose
-    // se encarga del humo. En las propias, lo gestiona la nave.
     const mk = B.marks.get(key);
     if (mk && B.id === "enemy") {
       if (mk.emitter) mk.emitter.dead = true;
@@ -2543,7 +2937,6 @@ function syncMarks(id, grid, view) {
       B.req[y][x] = cur;
       if (prev === null && cur !== null) fresh.push({ x, y, cur });
       else if (prev === "hit" && cur === "sunk") {
-        // pasa de impacto a hundido: se resuelve cuando el barco empiece a hundirse
         later(Math.max(0, B.lastLand - S.time) + 0.4, () => applyCell(B, x, y, "sunk"));
       } else if (cur === null) {
         clearCell(B, x + "," + y);
@@ -2563,7 +2956,6 @@ function syncMarks(id, grid, view) {
 }
 
 function syncSinks(view) {
-  // --- barcos propios: dead -> hundirse
   const Bo = boardsState.own;
   for (const sh of view.own || []) {
     const s = S.ships.get("own:" + sh.idx);
@@ -2573,7 +2965,6 @@ function syncSinks(view) {
         s.state = "sunk";
         s.root.visible = false;
         addWreckMarkers(s);
-        // en restauración no queremos fuegos en un barco hundido
         for (const f of s.fires) f.dead = true;
       } else {
         s.state = "doomed";
@@ -2581,7 +2972,6 @@ function syncSinks(view) {
       }
     }
   }
-  // --- barcos enemigos revelados al hundirse
   const Be = boardsState.enemy;
   for (const sh of view.sunkEnemy || []) {
     if (!sh.cells || !sh.cells.length || S.enemySunk.has(sh.name)) continue;
@@ -2605,10 +2995,10 @@ function syncPreview(view) {
   const B = boardsState.own;
   for (const m of B.previewMarkers) m.visible = false;
   if (!view.preview || !view.placing) return;
-  const col = view.preview.ok ? "#58e08a" : "#ff5a4a";
+  const colHex = view.preview.ok ? "#58e08a" : "#ff5a4a";
   view.preview.cells.forEach(([x, y], i) => {
     if (x < 0 || y < 0 || x >= N || y >= N || i >= B.previewMarkers.length) return;
-    placeMarker(B, B.previewMarkers[i], x, y, col, 0.6);
+    placeMarker(B, B.previewMarkers[i], x, y, colHex, 0.6);
   });
 }
 
@@ -2729,7 +3119,6 @@ function setHover(c) {
   if (same) return;
   const prev = hoverCell;
   hoverCell = c;
-  // avisar a la lógica solo para colocar barcos (tablero propio)
   const placing = !!(S.view && S.view.placing);
   if (prev && prev.board === "own" && (!c || c.board !== "own") && placing) handlers.hover("own", null, null);
   if (c && c.board === "own" && placing) handlers.hover("own", c.x, c.y);
@@ -2780,7 +3169,7 @@ function bindPointer() {
   });
   canvas.addEventListener("pointerdown", (e) => {
     pointerDown = { x: e.clientX, y: e.clientY, t: performance.now() };
-    camTween = null; // el jugador toma el control
+    camTween = null;
     ptr.x = e.clientX; ptr.y = e.clientY; ptr.has = true; ptr.dirty = true;
   });
   canvas.addEventListener("pointerup", (e) => {
@@ -2816,13 +3205,11 @@ function frame(now) {
   const t = S.time;
   U.uTime.value = t;
 
-  // transición día/atardecer
   if (Math.abs(S.atmoM - S.atmoTarget) > 0.001) {
     S.atmoM += clamp(S.atmoTarget - S.atmoM, -dt * 0.6, dt * 0.6);
     applyAtmosphere(S.atmoM);
   }
 
-  // temporizadores
   for (let i = timers.length - 1; i >= 0; i--) {
     if (t >= timers[i].at) {
       const fn = timers[i].fn;
@@ -2831,7 +3218,6 @@ function frame(now) {
     }
   }
 
-  // cámara animada
   if (camTween) {
     const k = easeInOut((t - camTween.t0) / camTween.dur);
     controls.target.lerpVectors(camTween.fromT, camTween.toT, k);
@@ -2841,28 +3227,35 @@ function frame(now) {
   controls.update();
   clampCamera();
 
-  // puntero
   if (ptr.dirty) {
     ptr.dirty = false;
     setHover(ptr.has ? pick(ptr.x, ptr.y) : null);
   }
 
-  // cielo sigue a la cámara
   skyMesh.position.copy(camera.position);
 
   updateProjectiles(dt);
   for (const s of S.ships.values()) updateShip(s, dt);
+  updateAmbientVessels(dt, t);
 
-  // objetos flotantes (boyas, marcadores, restos)
   for (const f of floaters) {
+    if (f.orbitR != null) {
+      const ang = f.angle0 + t * f.driftSpeed;
+      f.x = f.centerX + Math.cos(ang) * f.orbitR;
+      f.z = f.centerZ + Math.sin(ang) * f.orbitR;
+      const tx = -Math.sin(ang) * Math.sign(f.driftSpeed || 1);
+      const tz = Math.cos(ang) * Math.sign(f.driftSpeed || 1);
+      f.heading = -Math.atan2(tz, tx);
+    }
     const h = waveH(f.x, f.z, t);
     if (f.flat) {
       f.obj.position.y = h + (f.yOff || 0.08);
     } else {
       f.obj.position.set(f.x, h * f.amp, f.z);
+      if (f.heading != null) f.obj.rotation.y = f.heading;
       if (f.tilt) {
-        f.obj.rotation.z = Math.atan2(waveH(f.x + 0.5, f.z, t) - waveH(f.x - 0.5, f.z, t), 1) * 0.8;
-        f.obj.rotation.x = -Math.atan2(waveH(f.x, f.z + 0.5, t) - waveH(f.x, f.z - 0.5, t), 1) * 0.8;
+        f.obj.rotation.z = Math.atan2(waveH(f.x + 0.5, f.z, t) - waveH(f.x - 0.5, f.z, t), 1) * 0.7 * f.tilt;
+        f.obj.rotation.x = -Math.atan2(waveH(f.x, f.z + 0.5, t) - waveH(f.x, f.z - 0.5, t), 1) * 0.7 * f.tilt;
       }
     }
   }
@@ -2871,13 +3264,11 @@ function frame(now) {
 
   updateSpray(dt, t);
 
-  // nubes a la deriva
   for (const c of clouds) {
     c.s.position.x += dt * c.speed * 1.5;
     if (c.s.position.x > 1000) c.s.position.x = -1000;
   }
 
-  // emisores persistentes (fuego y humo)
   for (let i = emitters.length - 1; i >= 0; i--) {
     const e = emitters[i];
     if (e.dead) {
@@ -2887,7 +3278,6 @@ function frame(now) {
     stepEmitter(e, dt);
   }
 
-  // ondas expansivas
   for (const r of ripples) {
     if (!r.active) continue;
     r.age += dt;
@@ -2905,7 +3295,6 @@ function frame(now) {
     r.mesh.material.opacity = r.alpha * (1 - k) * (1 - k);
   }
 
-  // destellos de luz
   for (const l of flashLights) l.intensity *= Math.exp(-dt * 7);
   for (const l of flashLights) if (l.intensity < 0.5) l.intensity = 0;
 
@@ -2913,7 +3302,6 @@ function frame(now) {
   P.add.update(dt);
   P.norm.update(dt);
 
-  // sacudida de cámara
   let sx = 0, sy = 0, sz = 0;
   if (S.shake > 0.002) {
     const a = S.shake * 0.5;
@@ -2926,7 +3314,6 @@ function frame(now) {
     camera.position.x -= sx; camera.position.y -= sy; camera.position.z -= sz;
   }
 
-  // ajuste automático de calidad si el equipo va justo
   if (dt > 0.034) slowFrames++;
   else slowFrames = Math.max(0, slowFrames - 1);
   if (slowFrames > 90 && pixelRatio > 0.8) {
@@ -2950,7 +3337,6 @@ function resize() {
   const h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  // zona realmente visible (la interfaz móvil tapa parte de la pantalla)
   const I = S.insets;
   const vw = Math.max(120, w - I.left - I.right);
   const vh = Math.max(120, h - I.top - I.bottom);
@@ -3058,7 +3444,6 @@ function init() {
   bindPointer();
   bindCamBar();
 
-  // la cuadrícula usa tipografías web: se repinta cuando estén listas
   if (document.fonts && document.fonts.ready)
     document.fonts.ready.then(() => {
       drawGridTexture(boardsState.own);
@@ -3086,11 +3471,9 @@ const Scene3D = {
   setAutoCam(v) {
     S.autoCam = !!v;
   },
-  /** Pausa el dibujado (p. ej. mientras el administrador ve su consola) */
   setPaused(v) {
     S.paused = !!v;
   },
-  /** Márgenes tapados por la interfaz (px): centra y encuadra lo visible */
   setInsets(top, bottom, left, right) {
     const I = S.insets;
     const n = { top: top | 0, bottom: bottom | 0, left: left | 0, right: right | 0 };

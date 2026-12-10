@@ -1,0 +1,26 @@
+{
+  "name": "Batalla Naval P2P — Océano 3D",
+  "short_name": "Batalla Naval 3D",
+  "description": "Juego de Batalla Naval P2P con escena 3D interactiva, islas, embarcaciones y modo offline.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#071722",
+  "theme_color": "#08202f",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='36' fill='%23071722'/%3E%3Ccircle cx='96' cy='96' r='68' fill='none' stroke='%23c9a24a' stroke-width='5' stroke-dasharray='14 8'/%3E%3Cpath d='M36 118 Q96 104 156 118 L142 144 H50 Z' fill='%23c9a24a'/%3E%3Cpath d='M96 42 L126 102 H96 Z' fill='%23f4ebd0'/%3E%3Cpath d='M92 54 L66 102 H92 Z' fill='%23d8ccb0'/%3E%3Crect x='93' y='38' width='6' height='70' fill='%238fb0bd'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23071722'/%3E%3Ccircle cx='256' cy='256' r='184' fill='none' stroke='%23c9a24a' stroke-width='12' stroke-dasharray='36 20'/%3E%3Cpath d='M92 314 Q256 276 420 314 L382 384 H130 Z' fill='%23c9a24a'/%3E%3Cpath d='M256 108 L338 272 H256 Z' fill='%23f4ebd0'/%3E%3Cpath d='M246 140 L174 272 H246 Z' fill='%23d8ccb0'/%3E%3Crect x='249' y='98' width='14' height='192' fill='%238fb0bd'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
